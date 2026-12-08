@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 const api = (path, opts) =>
   fetch(`/api${path}`, {
@@ -6,18 +6,34 @@ const api = (path, opts) =>
     ...opts,
   })
 
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'open', label: 'Open' },
+  { key: 'done', label: 'Done' },
+]
+
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
+}
+
 export default function App() {
   const [todos, setTodos] = useState([])
   const [title, setTitle] = useState('')
-  const [error, setError] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [online, setOnline] = useState(true)
+  const input = useRef(null)
 
   const load = async () => {
     try {
       const res = await api('/todos')
       setTodos(await res.json())
-      setError('')
+      setOnline(true)
     } catch {
-      setError('Cannot reach backend')
+      setOnline(false)
     }
   }
 
@@ -25,10 +41,22 @@ export default function App() {
     load()
   }, [])
 
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === '/' && document.activeElement !== input.current) {
+        e.preventDefault()
+        input.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const add = async (e) => {
     e.preventDefault()
-    if (!title.trim()) return
-    await api('/todos', { method: 'POST', body: JSON.stringify({ title }) })
+    const t = title.trim()
+    if (!t) return
+    await api('/todos', { method: 'POST', body: JSON.stringify({ title: t }) })
     setTitle('')
     load()
   }
@@ -43,31 +71,92 @@ export default function App() {
     load()
   }
 
+  const open = todos.filter((t) => !t.done).length
+  const done = todos.length - open
+
+  const visible = useMemo(
+    () =>
+      todos.filter((t) =>
+        filter === 'all' ? true : filter === 'open' ? !t.done : t.done,
+      ),
+    [todos, filter],
+  )
+
   return (
-    <main className="card">
-      <h1>Todo App</h1>
-      <p className="sub">React + Go + PostgreSQL, deployed by Jenkins</p>
-      <form onSubmit={add}>
+    <div className="shell">
+      <header className="top">
+        <div>
+          <h1>Tasks</h1>
+          <p className="meta">
+            <span className="num">{open}</span> open
+            <i aria-hidden="true">/</i>
+            <span className="num">{done}</span> done
+          </p>
+        </div>
+        <span className={`status ${online ? 'up' : 'down'}`}>
+          <b aria-hidden="true" />
+          {online ? 'api online' : 'api unreachable'}
+        </span>
+      </header>
+
+      <form className="add" onSubmit={add}>
         <input
+          ref={input}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="What needs to be done?"
+          placeholder="Add a task"
+          aria-label="New task"
+          maxLength={200}
         />
-        <button type="submit">Add</button>
+        <kbd title="Press / to focus">/</kbd>
+        <button type="submit" disabled={!title.trim()}>
+          Add
+        </button>
       </form>
-      {error && <p className="error">{error}</p>}
-      <ul>
-        {todos.map((t) => (
+
+      <nav className="tabs" aria-label="Filter">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            className={filter === f.key ? 'on' : ''}
+            onClick={() => setFilter(f.key)}
+          >
+            {f.label}
+          </button>
+        ))}
+      </nav>
+
+      <ul className="list">
+        {visible.map((t) => (
           <li key={t.id} className={t.done ? 'done' : ''}>
             <label>
-              <input type="checkbox" checked={t.done} onChange={() => toggle(t.id)} />
-              <span>{t.title}</span>
+              <input
+                type="checkbox"
+                checked={t.done}
+                onChange={() => toggle(t.id)}
+              />
+              <span className="box" aria-hidden="true" />
+              <span className="text">{t.title}</span>
             </label>
-            <button className="del" onClick={() => remove(t.id)}>×</button>
+            <time className="when" dateTime={t.created_at}>
+              {ago(t.created_at)}
+            </time>
+            <button
+              className="del"
+              onClick={() => remove(t.id)}
+              aria-label={`Delete ${t.title}`}
+            >
+              Delete
+            </button>
           </li>
         ))}
       </ul>
-      {todos.length === 0 && !error && <p className="sub">No todos yet.</p>}
-    </main>
+
+      {visible.length === 0 && online && (
+        <p className="empty">
+          {todos.length === 0 ? 'Nothing here yet.' : 'No tasks in this view.'}
+        </p>
+      )}
+    </div>
   )
 }
